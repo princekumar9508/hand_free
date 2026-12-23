@@ -205,6 +205,10 @@ class Prompt(Panel):
             )
         )
         self.footer("Send")
+        self.submit.setEnabled(False)
+        self.edit.textChanged.connect(
+            lambda value: self.submit.setEnabled(bool(value.strip()))
+        )
         self.edit.setFocus()
 
 
@@ -291,7 +295,11 @@ class Bar(QWidget):
         self.status.setFixedWidth(76)
         self.status.setCursor(Qt.SizeAllCursor)
         self.wave = Wave()
-        self.mic = button("Mic", "", "Listen locally with Vosk")
+        self.mic = button(
+            "Mic",
+            "",
+            "Record one command locally. First use downloads the 40 MB English model.",
+        )
         self.mic.setCheckable(True)
         self.typebtn = button("Text", "", "Type a command")
         self.mode = Picker()

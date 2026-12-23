@@ -6,7 +6,7 @@ Control one desktop with speech or typed commands. Start in **Offline** mode to 
 
 ## Start here
 
-Extract the whole ZIP into a writable folder. Use one monitor, a normal user account, and a blank editor for the first test. The first launch installs Python dependencies in `.venv` and verifies the 40 MB English speech model. Keep the launcher window open while using GlideDesk.
+Extract the whole ZIP into a writable folder. Use one monitor, a normal user account, and a blank editor for the first test. The first launch installs Python dependencies in `.venv`. The black launcher window prints setup and status messages. Keep it open and use **Text** on the floating bar to enter commands. The first click on **Mic** downloads and verifies the 40 MB English speech model before listening.
 
 ### Windows 10 or 11
 
@@ -17,7 +17,7 @@ Extract the whole ZIP into a writable folder. Use one monitor, a normal user acc
 To run from PowerShell in the extracted folder, use the following command.
 
 ```powershell
-py -3.12 launch.py --voice
+py -3.12 -u launch.py
 ```
 
 ### Ubuntu 24.04
@@ -30,16 +30,22 @@ sudo apt install -y python3-venv python3-dev build-essential linux-libc-dev libp
 bash start.sh
 ```
 
-On later launches use `bash start.sh`. For text only, launch with `python3 launch.py` on Linux or `py -3.12 launch.py` on Windows. Setup needs internet access. Once installed, Offline commands work without internet.
+On later launches use `bash start.sh`. Setup needs internet access. Once installed, Offline text commands work without internet. For an optional advance download of the voice model, run `python3 launch.py --install-only --voice` on Linux or `py -3.12 launch.py --install-only --voice` on Windows.
 
 ## Your first minute
 
 1. Leave **Guide** and **Offline** selected. Click **Text**, choose **circle center**, and press **Send**. A mint circle appears. Click **Stop** to clear it.
 2. Open a blank Notepad or text editor. Choose **Act** and click inside the blank document. Click **Text**, enter `type Hello`, then **Send**. Leave your mouse still until the approval prompt appears. Verify the destination and click **Approve once**. The editor should receive `Hello`.
-3. Switch to **Guide**, click **Mic**, wait for the listening message, say “arrow center” and pause. Say “stop” to end listening. The model understands English by default.
+3. Switch to **Guide**, click **Mic**, wait for **Listening**, say “arrow center” and pause. The microphone turns off after one phrase. Check the transcript, then choose **Send command**, **Text** to edit, or **Cancel** to discard it. In **Act**, each desktop action still requires a separate **Approve once** click.
 4. Try **Ctrl + Space** to hide or show the bar. Hiding stops work. Drag the logo or status to move the bar. Use **×** to quit.
 
 **Emergency stop** — press **Esc twice within 450 ms** or click the red **Stop** button. Moving the mouse or pressing a key during work cancels the current job. During review you can move the mouse to the buttons. A new command starts a new job. Already dispatched input cannot be undone.
+
+## If nothing happens
+
+- **Only a black window appears.** Wait for the setup status to say GlideDesk is open. Initial dependency installation reports elapsed time every ten seconds. If an error appears, note the last error line before closing the window. Extract the entire ZIP into a fresh folder before trying an updated version.
+- **Check responsiveness safely.** Choose **Offline** and **Guide**, leave **Mic** off, click **Text**, enter `hello`, and click **Send**. Look under the toolbar for the reply. GlideDesk displays replies on screen and does not speak them. Open-ended questions need a configured vision provider.
+- **Words appear unexpectedly.** Click **Stop**. Voice recognition is a draft until you press **Send command**. If text appears in another application without an approval, quit GlideDesk immediately and keep Act disabled. Note which app received it and what you clicked just before it happened. Avoid sharing private text or credentials.
 
 ## Choose how the assistant works
 
@@ -49,7 +55,7 @@ On later launches use `bash start.sh`. For text only, launch with `python3 launc
 | Guide | One click-through annotation or a short answer. Desktop actions are rejected. |
 | Act | Review each input action, including clicks, typing, hotkeys, scrolling and dragging. A circle or arrow previews pointer targets. Approval expires after 20 seconds. |
 | Slow / Balanced / Fast | Adjust pointer, drag and typing delays. |
-| Mic | Speech is decoded locally. Partial speech can interrupt a job. Stop the mic before private conversations. |
+| Mic | Click to interrupt a task and record one command locally. Say “stop” to discard the phrase. Listening times out after 20 seconds. Unsent drafts expire after 20 seconds. |
 
 ### Offline commands
 
@@ -78,10 +84,10 @@ Select **Use for this session**. Start in **Guide** with “Circle the search fi
 ### Privacy and limitations
 
 - While planning, the app samples up to four screen frames per second in memory. It keeps the latest frame and sends one full-display JPEG per model decision, including visible notifications, screen dimensions, command and prior actions. Capture stops during approval and when idle. Stop cancels local requests and ignores late replies. It cannot retract data already sent.
-- Audio stays local. Only recognized commands are shared in AI mode. GlideDesk writes no audio, frames or session logs. OS swap, crash reports and third-party systems are outside its control.
+- Audio stays local. Speech is shared in AI mode only after you send the reviewed command. GlideDesk writes no audio, frames or session logs. OS swap, crash reports and third-party systems are outside its control.
 - Verify the target before every approval. Focus checks cannot detect all changes within a window. Never approve a command involving secrets, payments or irreversible changes if you are unsure. Screen text can mislead a model.
 - Designed for Windows and Linux X11 with one display. Wayland, elevated apps, secure desktops and multi-monitor setups are unsupported. Try 100% scaling if coordinates drift. On X11, some synthetic events are matched by timing and position. Identical manual input can be misclassified. Some apps reject simulated keystrokes.
-- If speech fails, check your default 16 kHz microphone and permissions. Re-run the launcher for a missing model. To use another Vosk model, set `VOSK_MODEL` to its extracted directory.
+- If speech fails, check your default microphone and permissions. Click **Mic** to retry a missing model download. To use another Vosk model, set `VOSK_MODEL` to its extracted directory.
 - If the chosen model is unavailable, enter another vision model supported by your provider. An API account and billing may be required separately from a chat subscription.
 
 ## Project layout and walkthrough

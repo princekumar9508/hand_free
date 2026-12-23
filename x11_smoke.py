@@ -14,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 def exercise():
+    from unittest.mock import patch
+
     from PIL import Image
     from PySide6.QtCore import QEventLoop, QTimer
     from PySide6.QtWidgets import QApplication, QLineEdit
@@ -121,6 +123,30 @@ def exercise():
         assert not bar.overlay.isVisible()
         print("PASS: guide, click-through and stop", flush=True)
         bar.mode.setCurrentIndex(1)
+
+        def simulate_mic(token, emit):
+            emit(token, "ready", None)
+            emit(token, "text", "type unexpected")
+            emit(token, "text", "type late")
+
+        with patch("main.listen", simulate_mic):
+            click(bar.mic)
+            until(lambda: bar.draft is not None)
+            assert bar.draft == "type unexpected" and not bar.mic.isChecked()
+            assert not bar.pending and not editor.text() and not calls
+            click(bar.no)
+            assert not bar.draft and not editor.text()
+            click(bar.mic)
+            until(lambda: bar.draft is not None)
+            click(bar.yes)
+            until(lambda: bar.pending)
+            assert not editor.text() and bar.yes.text() == "Approve once"
+            click(bar.no)
+            assert not editor.text()
+        print(
+            "PASS: mic draft, late speech rejection and separate desktop approval",
+            flush=True,
+        )
         command("type Hi there")
         until(lambda: bar.pending)
         assert not editor.text()

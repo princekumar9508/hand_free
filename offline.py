@@ -11,6 +11,26 @@ def parse(text, size, guide):
     w, h = size
     cx, cy = w // 2, h // 2
     task = " ".join(text.lower().split()).replace("centre", "center")
+    if task.rstrip("!?.") in {
+        "hello",
+        "hi",
+        "hey",
+        "help",
+        "test",
+        "are you there",
+        "what can you do",
+    }:
+        hint = (
+            'Try "circle center" to mark the screen.'
+            if guide
+            else 'Try "type Hello" in a blank editor.'
+        )
+        return dict(
+            action="done",
+            text="GlideDesk is ready in Offline mode. "
+            + hint
+            + " Click Offline for AI.",
+        )
     if guide:
         if task in {"circle", "circle center", "circle the center"}:
             return dict(action="circle", x=cx, y=cy, r=68)
@@ -64,5 +84,5 @@ def parse(text, size, guide):
         else "type Hello, press ctrl+a, scroll down or click 400 300"
     )
     raise CommandError(
-        f"Offline commands include {example}. Choose a vision provider for open-ended requests."
+        f"Offline only supports built-in commands. Try {example}. Click Offline to connect AI."
     )

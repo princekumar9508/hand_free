@@ -259,3 +259,112 @@ class Tests(unittest.TestCase):
         rec.Result.return_value = '{"text":"type hello"}'
         recognize(token, emit, stream, rec)
         self.assertEqual(stream.read.call_count, 2)
+
+    def test_hooks_timeout_stops_both(self):
+        from controls import start_hooks
+
+        hooks = [Mock(), Mock()]
+        gate = Event()
+        hooks[0].wait.side_effect = gate.wait
+        try:
+            with self.assertRaises(RuntimeError):
+                start_hooks(hooks, 0.015)
+            for hook in hooks:
+                hook.stop.assert_called_once()
+        finally:
+            gate.set()
+
+    def test_voice_review_required(self):
+        app = main.QApplication.instance() or main.QApplication([])
+        with patch.object(main, "Controls"), patch.object(main, "Thread"):
+            bar = main.App()
+            bar.show()
+            bar.connection = main.Connection("OpenAI", "test", "fake", True)
+            bar.start = Mock()
+            bar.run = Mock()
+            bar.mic.click()
+            token = bar.voice
+            bar.hear(token, "ready", None)
+            bar.hear(token, "partial", "the")
+            self.assertEqual(bar.status.text(), "Listening")
+            bar.hear(token, "text", "type surprise")
+            self.assertFalse(bar.mic.isChecked())
+            self.assertTrue(token.is_set())
+            self.assertEqual(bar.draft, "type surprise")
+            self.assertIsNone(bar.pending)
+            bar.hear(token, "text", "next guess")
+            self.assertEqual(bar.draft, "type surprise")
+            bar.start.assert_not_called()
+            bar.run.assert_not_called()
+            bar.no.click()
+            bar.yes.click()
+            bar.start.assert_not_called()
+            bar.mic.click()
+            bar.hear(bar.voice, "text", "circle center")
+            bar.yes.click()
+            bar.start.assert_called_once_with("circle center")
+            bar.run.assert_not_called()
+            bar.halt()
+            bar.close()
+            app.processEvents()
+
+    def test_text_stops_voice_and_stale_guesses(self):
+        app = main.QApplication.instance() or main.QApplication([])
+        with patch.object(main, "Controls"), patch.object(main, "Thread"):
+            bar = main.App()
+            bar.show()
+            bar.mic.click()
+            old = bar.voice
+            bar.typebtn.click()
+            self.assertTrue(old.is_set())
+            self.assertFalse(bar.mic.isChecked())
+            self.assertFalse(bar.panel.submit.isEnabled())
+            bar.panel.edit.setText("circle center")
+            bar.hear(old, "text", "type different")
+            self.assertEqual(bar.panel.edit.text(), "circle center")
+            self.assertIsNone(bar.draft)
+            bar.halt()
+            bar.close()
+            app.processEvents()
+
+    def test_mic_expiry_and_edit(self):
+        app = main.QApplication.instance() or main.QApplication([])
+        with patch.object(main, "Controls"), patch.object(main, "Thread"):
+            bar = main.App()
+            bar.show()
+            bar.mic.click()
+            bar.mic_deadline = 0
+            bar.watch()
+            self.assertTrue(bar.voice.is_set())
+            self.assertIn("No clear command", bar.info.text())
+            bar.mic.click()
+            bar.hear(bar.voice, "text", "type hello")
+            bar.typebtn.click()
+            self.assertEqual(bar.panel.edit.text(), "type hello")
+            self.assertFalse(bar.busy)
+            bar.halt()
+            bar.close()
+            app.processEvents()
+
+    def test_offline_help(self):
+        from offline import parse
+
+        for guide in (False, True):
+            result = parse("hello!", (1366, 768), guide)
+            self.assertEqual(result["action"], "done")
+            self.assertIn("Offline", result["text"])
+
+    def test_only_one_finished_phrase(self):
+        from media import recognize
+
+        stream, rec, emit = Mock(), Mock(), Mock()
+        stream.read.return_value = (bytes(3200), False)
+        rec.AcceptWaveform.side_effect = [False, True, True]
+        rec.Result.return_value = '{"text":"circle center"}'
+        token = Event()
+        recognize(token, emit, stream, rec)
+        self.assertEqual(
+            [c.args[1] for c in emit.call_args_list],
+            ["ready", "level", "level", "text"],
+        )
+        rec.PartialResult.assert_not_called()

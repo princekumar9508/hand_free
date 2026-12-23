@@ -3,6 +3,7 @@ import json
 import math
 import os
 import sys
+from threading import Lock
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, Qt
@@ -10,10 +11,10 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 
-def recognize(token, emit, stream, rec):
+def recognize(token, emit, stream, rec, frames=1600):
     emit(token, "ready", None)
     while not token.is_set():
-        block, overflow = stream.read(1600)
+        block, overflow = stream.read(frames)
         if token.is_set():
             return
         if overflow:
@@ -24,39 +25,67 @@ def recognize(token, emit, stream, rec):
             "level",
             min(7, max(map(abs, array.array("h", data)), default=0) // 900),
         )
-        final = rec.AcceptWaveform(data)
-        kind = "text" if final else "partial"
-        text = json.loads(rec.Result() if final else rec.PartialResult()).get(kind, "")
-        if text:
-            emit(token, kind, text)
+        if rec.AcceptWaveform(data):
+            text = json.loads(rec.Result()).get("text", "").strip()
+            if text and not token.is_set():
+                emit(token, "text", text)
+                return
+
+
+_model_lock = Lock()
 
 
 def listen(token, emit):
     path = Path(os.getenv("VOSK_MODEL", Path(__file__).with_name("model")))
     if not (path / "am" / "final.mdl").is_file():
-        emit(
-            token,
-            "error",
-            "Speech model missing. Run python launch.py --voice to install it.",
-        )
-        return
+        if os.getenv("VOSK_MODEL"):
+            emit(
+                token,
+                "error",
+                "VOSK_MODEL does not contain a speech model. Check that folder.",
+            )
+            return
+        from launch import install_voice
+
+        emit(token, "download", 0)
+        try:
+            with _model_lock:
+                if token.is_set():
+                    return
+                install_voice(token, lambda mb: emit(token, "download", mb))
+        except Exception:
+            if not token.is_set():
+                emit(
+                    token,
+                    "error",
+                    "Speech download failed. Check internet access or use Text.",
+                )
+            return
+        if token.is_set():
+            return
+        emit(token, "loading", None)
     try:
         import sounddevice as sd
         from vosk import KaldiRecognizer, Model, SetLogLevel
 
         SetLogLevel(-1)
-        rec = KaldiRecognizer(Model(str(path)), 16000)
+        rate = 16000
+        try:
+            sd.check_input_settings(samplerate=rate, channels=1, dtype="int16")
+        except sd.PortAudioError:
+            rate = int(sd.query_devices(kind="input")["default_samplerate"])
+        rec = KaldiRecognizer(Model(str(path)), rate)
         if token.is_set():
             return
         with sd.RawInputStream(
-            samplerate=16000, channels=1, dtype="int16", blocksize=1600
+            samplerate=rate, channels=1, dtype="int16", blocksize=rate // 10
         ) as stream:
-            recognize(token, emit, stream, rec)
+            recognize(token, emit, stream, rec, rate // 10)
     except Exception:
         emit(
             token,
             "error",
-            "Speech unavailable. Check microphone access, PortAudio and the 16 kHz input device.",
+            "Speech unavailable. Check the default input device and microphone permissions, or use Text.",
         )
 
 

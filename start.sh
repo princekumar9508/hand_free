@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")"
-exec python3 launch.py --voice
+exec python3 -u launch.py

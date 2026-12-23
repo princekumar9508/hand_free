@@ -2,8 +2,29 @@
 
 import sys
 from collections import deque
-from threading import Lock
+from threading import Event, Lock, Thread
 from time import monotonic
+
+
+def start_hooks(hooks, timeout=5):
+    """Never leave launch waiting indefinitely on an unavailable global listener."""
+    ready = Event()
+
+    def await_hooks():
+        for hook in hooks:
+            hook.wait()
+        ready.set()
+
+    try:
+        for hook in hooks:
+            hook.start()
+        Thread(target=await_hooks, daemon=True).start()
+        if not ready.wait(timeout) or not all(hook.is_alive() for hook in hooks):
+            raise RuntimeError("Desktop input hooks did not start")
+    except Exception:
+        for hook in hooks:
+            hook.stop()
+        raise
 
 
 class Controls:
@@ -60,9 +81,7 @@ class Controls:
             keyboard.Listener(on_press=press, on_release=release),
             mouse.Listener(on_move=move),
         ]
-        for hook in self.hooks:
-            hook.start()
-            hook.wait()
+        start_hooks(self.hooks)
 
     def _focus(self):
         prop = self.display.screen().root.get_full_property(self.active, 0)

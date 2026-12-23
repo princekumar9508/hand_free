@@ -30,6 +30,7 @@ class App(Bar):
         self.voice.set()
         self.busy = False
         self.pending = None
+        self.draft = None
         self.panel = None
         self.stream = None
         self.serial = Lock()
@@ -44,7 +45,7 @@ class App(Bar):
         self.stop.pressed.connect(self.halt)
         self.quit.clicked.connect(QApplication.quit)
         self.no.clicked.connect(self.halt)
-        self.yes.clicked.connect(self.approve)
+        self.yes.clicked.connect(self.review_click)
         self.mic.toggled.connect(self.listen)
         self.mode.currentIndexChanged.connect(self.halt)
         self.controls = Controls(self.override, self.kill, self.toggle.emit)
@@ -88,10 +89,15 @@ class App(Bar):
         elif (self.busy or self.pending) and self.job.is_set():
             self.halt()
             self.display("Paused", "You took control. Enter a new command to continue.")
-        elif self.pending:
+        elif self.mic.isChecked() and monotonic() >= self.mic_deadline:
+            self.halt()
+            self.pause(
+                "No clear command received. Check the microphone, try again or use Text."
+            )
+        elif self.draft is not None or self.pending:
             seconds = self.expires - monotonic()
             if seconds <= 0:
-                self.pause("Approval expired. Please start again.")
+                self.pause("Review expired. Nothing was sent.")
             else:
                 self.remaining.setText(f"REVIEW   /   {int(seconds) + 1} s")
 
@@ -119,6 +125,8 @@ class App(Bar):
         self.job.set()
         self.discard_stream()
         self.pending = None
+        self.draft = None
+        self.yes.setText("Approve once")
         self.task = ""
         self.history = []
         self.target = None
@@ -151,10 +159,13 @@ class App(Bar):
         panel.activateWindow()
 
     def typed(self):
-        if self.panel:
-            self.panel.reject()
-        self.pause()
+        draft = self.draft
+        # Closing the mic invalidates any queued recognizer signals before editing.
+        self.halt()
         panel = Prompt(self.connection.provider, self.mode.currentIndex() == 0)
+        if draft is not None:
+            panel.edit.setText(draft)
+            panel.edit.selectAll()
 
         def done(ok):
             self.panel = None
@@ -210,6 +221,15 @@ class App(Bar):
             return
         if len(self.history) >= 20:
             return self.pause("Step limit reached.")
+        if self.connection.provider == "Offline":
+            if self.history:
+                return self.pause("Done  •  One approved action completed.")
+            try:
+                action = parse(self.task, self.dimensions(), self.guide)
+            except CommandError as exc:
+                return self.pause(str(exc))
+            if action["action"] == "done":
+                return self.pause(action["text"])
         if not self.guide:
             self.target = self.controls.foreground()
             if self.expected and self.target != self.expected:
@@ -220,19 +240,7 @@ class App(Bar):
                     "Focus the app you want to control before sending your command."
                 )
         if self.connection.provider == "Offline":
-            if self.history:
-                return self.pause("Done  •  One approved action completed.")
-            try:
-                self.receive(
-                    self.job,
-                    (
-                        self.dimensions(),
-                        parse(self.task, self.dimensions(), self.guide),
-                    ),
-                )
-            except CommandError as exc:
-                self.pause(str(exc))
-            return
+            return self.receive(self.job, (self.dimensions(), action))
         if self.stream is None:
             self.stream = LiveScreen(self.job)
         self.run(
@@ -247,7 +255,12 @@ class App(Bar):
     def run(self, fn, *args):
         token = self.job
         self.busy = True
-        self.display("Acting")
+        message = (
+            f"Waiting for {self.connection.provider} • Step {len(self.history) + 1} of 20. Stop cancels the request."
+            if fn is plan
+            else "Running the approved action. Move the pointer to interrupt."
+        )
+        self.display("Acting", message)
         target = self.target
 
         def worker():
@@ -340,6 +353,14 @@ class App(Bar):
             return rect.contains(point(*a["cursor"]))
         return "x" in a and rect.contains(point(a["x"], a["y"]))
 
+    def review_click(self):
+        if self.draft is not None:
+            if monotonic() >= self.expires:
+                return self.pause("Review expired. Nothing was sent.")
+            self.start(self.draft)
+            return
+        self.approve()
+
     def approve(self):
         if not self.pending or self.job.is_set():
             return
@@ -374,7 +395,11 @@ class App(Bar):
             if self.panel:
                 self.panel.reject()
             self.voice = Event()
-            self.display("Listening", "Opening local speech recognition…")
+            self.mic_deadline = monotonic() + 30
+            self.display(
+                "Starting",
+                "Opening the microphone. Wait for Listening before speaking.",
+            )
             Thread(
                 target=listen, args=(self.voice, self.audio.emit), daemon=True
             ).start()
@@ -384,19 +409,43 @@ class App(Bar):
             return
         if kind == "level":
             self.wave.feed(v)
-        elif kind == "ready" and not self.busy and not self.pending:
-            self.display("Listening", "Speak a command. Say stop to turn off the mic.")
+        elif kind == "download":
+            self.mic_deadline = monotonic() + 90
+            self.display(
+                "Setup",
+                f"Downloading English speech recognition ({v} / 40 MB). Mic is off until ready.",
+            )
+        elif kind == "loading":
+            self.mic_deadline = monotonic() + 30
+            self.display(
+                "Starting", "Loading speech recognition. Please wait for Listening."
+            )
+        elif kind == "ready":
+            self.mic_deadline = monotonic() + 20
+            self.display(
+                "Listening",
+                "Say one command, then pause. You can review it before sending.",
+            )
         elif kind == "error":
             self.halt()
             self.pause(v)
-        elif kind == "ready" or (self.panel and v not in ("stop", "cancel", "pause")):
-            return
-        elif kind == "partial":
-            self.pause(v)
-        elif v in ("stop", "cancel", "pause"):
+        elif kind == "text" and v.strip():
             self.halt()
-        else:
-            self.start(v)
+            if v.strip().lower() in ("stop", "cancel", "pause"):
+                self.pause("Stopped. Microphone off.")
+                return
+            if len(v) > 160 or not v.isprintable():
+                self.pause("Please try a shorter command or use Text.")
+                return
+            self.draft = v.strip()
+            self.expires = monotonic() + 20
+            self.remaining.setText("REVIEW   /   20 s")
+            self.yes.setText("Send command")
+            self.display(
+                "Review",
+                f"Mic off  •  Heard “{self.draft}”  •  Use Text to edit or Cancel to discard.",
+                True,
+            )
 
 
 if __name__ == "__main__":
@@ -410,6 +459,10 @@ if __name__ == "__main__":
     try:
         bar = App()
     except Exception as exc:
+        print(
+            f"Input controls failed to start ({type(exc).__name__}). Check desktop permissions.",
+            flush=True,
+        )
         QMessageBox.critical(
             None,
             "GlideDesk",
@@ -417,5 +470,9 @@ if __name__ == "__main__":
         )
         sys.exit(1)
     bar.show()
+    print(
+        "GlideDesk is open. Click Text on the floating bar. Keep this window open.",
+        flush=True,
+    )
     app.aboutToQuit.connect(bar.shutdown)
     sys.exit(app.exec())
